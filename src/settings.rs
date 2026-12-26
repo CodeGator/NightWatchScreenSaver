@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-const CLASS: &str = "FirefliesScreenSaver_Dialog";
+const CLASS: &str = "NightWatchScreenSaver_Dialog";
 
 const ID_OK: i32 = IDOK;
 const ID_CANCEL: i32 = IDCANCEL;
