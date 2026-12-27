@@ -23,6 +23,9 @@ const CLASS: &str = "NightWatchScreenSaver";
 /// Mouse movement, in pixels, that is taken to be on purpose.
 const NUDGE: i32 = 8;
 
+/// The window's flag for a monitor that stays black. The preview's is 1.
+const DARK: isize = 2;
+
 /// Set once the user has asked for the screen back.
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -180,6 +183,8 @@ pub fn run(options: &Options, turn: &Turn) -> Result<(), String> {
     let world = clock_seed();
 
     let mut displays = Vec::new();
+    // The other monitors only go black.
+    let mut dark = Vec::new();
     for &bounds in &monitors {
         let window = create(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -187,17 +192,28 @@ pub fn run(options: &Options, turn: &Turn) -> Result<(), String> {
             bounds,
             null_mut(),
         )?;
-        let place = Place::of(main, sides(&bounds));
-        displays.push(Display::new(&gpu, options, window, world, place)?);
+        if sides(&bounds) == main {
+            displays.push(Display::new(&gpu, options, window, world, Place::MAIN)?);
+        } else {
+            // Marks the window as one to paint black, that still takes input.
+            // SAFETY: The window is our own, and the value is a flag, not a pointer.
+            unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, DARK) };
+            dark.push(window);
+        }
     }
-    for display in &displays {
+    for &window in dark.iter().chain(displays.iter().map(|d| &d.window)) {
         // SAFETY: A handle that is stale or null only makes the call fail.
-        unsafe { ShowWindow(display.window, SW_SHOW) };
+        unsafe { ShowWindow(window, SW_SHOW) };
     }
     if let Some(display) = displays.first() {
         take_focus(display.window);
     }
-    play(&gpu, displays, options, Some(turn))
+    let played = play(&gpu, displays, options, Some(turn));
+    for window in dark {
+        // SAFETY: A handle that is stale or null only makes the call fail.
+        unsafe { ShowWindow(window, SW_HIDE) };
+    }
+    played
 }
 
 /// Brings a window to the front and gives it the keyboard. Windows refuses
@@ -269,7 +285,7 @@ fn play(
     let interactive = displays
         .first()
         // SAFETY: A handle that is stale or null only makes the call fail.
-        .is_some_and(|d| unsafe { GetWindowLongPtrW(d.window, GWLP_USERDATA) } == 0);
+        .is_some_and(|d| unsafe { GetWindowLongPtrW(d.window, GWLP_USERDATA) } != 1);
     // Keys already down when this started, such as the one that started it. The preview ignores
     // input, so it never looks.
     let mut held = if interactive {
@@ -455,8 +471,15 @@ unsafe extern "system" fn window_proc(
     // SAFETY: These are the arguments Windows passed to the window procedure. The pointers given to
     // the calls inside are to locals.
     unsafe {
-        let preview = GetWindowLongPtrW(window, GWLP_USERDATA) != 0;
+        let flag = GetWindowLongPtrW(window, GWLP_USERDATA);
+        let preview = flag == 1;
         match message {
+            WM_ERASEBKGND if flag == DARK => {
+                let mut area = RECT::default();
+                GetClientRect(window, &mut area);
+                FillRect(wparam as HDC, &area, GetStockObject(BLACK_BRUSH) as HBRUSH);
+                return 1;
+            }
             // Leave whatever is there until the first frame is drawn.
             WM_ERASEBKGND => return 1,
             WM_PAINT => {
