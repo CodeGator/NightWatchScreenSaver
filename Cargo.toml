@@ -4,7 +4,7 @@ version = "0.5.0"
 edition = "2024"
 # The oldest it is tested with: the pin in .github/workflows.
 rust-version = "1.100"
-description = "A screen saver for Windows: looking up from the deck of a ship at night."
+description = "A screen saver for Windows: looking out over the gunwale of a ship at night."
 license = "MIT"
 publish = false
 

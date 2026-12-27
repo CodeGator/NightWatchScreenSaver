@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const NAME: &str = "NightWatchScreenSaver";
 const REPOSITORY: &str = "github.com/CodeGator/NightWatchScreenSaver";
-const TAGLINE: &str = "Looking up from the deck of a ship at night.";
+const TAGLINE: &str = "Looking out over the gunwale of a ship at night.";
 const COPYRIGHT: &str = "\u{a9} 2026 by CodeGator.";
 const CONTRIBUTORS: &str = include_str!("../CONTRIBUTORS.md");
 const LICENSE: &str = include_str!("../LICENSE");

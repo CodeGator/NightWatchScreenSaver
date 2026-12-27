@@ -1,8 +1,8 @@
 # NightWatchScreenSaver
 
-A screen saver for Windows, written in Rust: a sailor's view, flat on the deck at night: the mast and rigging swaying against the
-stars, with shooting stars and the occasional visitor. The ship is on the main monitor, and the
-others show the same sky.
+A screen saver for Windows, written in Rust: a sailor's view over the gunwale at night: low swells rolling under a sky full of
+stars, with the moon, shooting stars and the occasional visitor, a flying saucer or a sea serpent. The picture is on the main monitor,
+and the others go dark.
 
 <p align="center">
   <a href="https://github.com/CodeGator/NightWatchScreenSaver/actions/workflows/check.yml?query=branch%3Amain"><img alt="Check status" src="https://img.shields.io/github/actions/workflow/status/CodeGator/NightWatchScreenSaver/check.yml?branch=main&style=flat-square&label=check&labelColor=16222c&logo=github&logoColor=white"></a>
@@ -17,7 +17,7 @@ others show the same sky.
   <a href="https://github.com/CodeGator/NightWatchScreenSaver/releases/latest"><img alt="Download NightWatchScreenSaver for Windows" height="40" src="https://img.shields.io/badge/Download%20for%20Windows-16222c?style=for-the-badge"></a>
 </p>
 
-![A mast and rigging against the stars](docs/images/nightwatch.png)
+![The sea and the stars from over the gunwale](docs/images/nightwatch.png)
 
 ## Install
 
@@ -71,7 +71,7 @@ The installer is not code-signed, so Windows may warn before running it.
 | --- | --- |
 | Quality | Low, Medium or High. Choose a lower one if it stutters or the computer runs hot |
 | Shooting Stars | Off, now and then or often |
-| Visitor | Off, rarely (every 200 seconds) or now and then (every 90) |
+| Visitor | Off, rarely (every 200 seconds) or now and then (every 90). A visit is a flying saucer or a sea serpent |
 | Activity | From 1, calm, to 5, lively |
 | Go Dark After | 15 minutes, 30 minutes, 1 hour, or never, to protect the display |
 | Dim and slow down on battery | Dimmer, and half as much work, while unplugged |
