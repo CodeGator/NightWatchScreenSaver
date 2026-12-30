@@ -63,7 +63,7 @@ The installer is not code-signed, so Windows may warn before running it.
 | `src/options.rs` | Settings stored in the registry |
 | `src/about.rs` | The About window |
 | `src/picture.rs` | Saves a picture at each setting: `cargo test --release -- --ignored` |
-| `assets/` | The About icon |
+| `assets/` | The About icon, and `moon.png`, a map of the moon |
 
 ## Settings
 
@@ -88,3 +88,10 @@ while the computer is unplugged.
 MIT; see [LICENSE](LICENSE).
 
 Copyright (c) 2026 CodeGator
+
+## Credits
+
+The moon is drawn from a map of its surface, `assets/moon.png`: the LROC color mosaic of the
+Lunar Reconnaissance Orbiter, from NASA's [CGI Moon Kit](https://svs.gsfc.nasa.gov/4720/)
+(NASA Scientific Visualization Studio, visualizations by Ernie Wright), reduced to grey and shrunk.
+NASA imagery is not under copyright.

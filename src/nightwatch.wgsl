@@ -18,6 +18,9 @@ struct Uniforms {
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> data: array<f32>;
+// The moon: a map of it, as light and dark, wrapped round the globe from west to east.
+@group(0) @binding(2) var moon_map: texture_2d<f32>;
+@group(0) @binding(3) var moon_sampler: sampler;
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -270,47 +273,30 @@ fn creature(w: vec2f, col: vec3f) -> vec3f {
 }
 
 // It climbs out of the sea and across the sky every quarter of an hour.
-// What hangs low in the sky tonight is chosen once, when the saver starts: nothing at all,
-// a moon, a banded giant (sometimes with rings), or a small rocky planet.
+// Whether anything hangs low in the sky tonight is chosen once, when the saver starts: either
+// nothing at all or a narrow crescent moon.
 fn body_roll(salt: f32) -> f32 {
     return hash(u.world * 3.7 + salt);
 }
 
-// 0 for nothing, 1 for a moon, 2 for a giant, 3 for a rocky planet.
-fn body_kind() -> i32 {
-    let h = body_roll(1.0);
-    return select(select(select(3, 2, h < 0.80), 1, h < 0.55), 0, h < 0.18);
+fn has_moon() -> bool {
+    return body_roll(1.0) >= 0.18;
 }
 
 fn body_size() -> f32 {
-    let h = body_roll(2.0);
-    let kind = body_kind();
-    if (kind == 1) {
-        return 0.030 + 0.030 * h;
-    }
-    if (kind == 2) {
-        return 0.028 + 0.034 * h;
-    }
-    return 0.014 + 0.020 * h;
+    return 0.015 + 0.010 * body_roll(2.0);
 }
 
-// The angle between the sun and the viewer, seen from the body: 0 is full.
-fn body_phase() -> f32 {
-    // Small worlds are seen fuller, as they would be from nearer the sun.
-    return select(0.35 + 1.9 * body_roll(4.0), 0.25 + 1.0 * body_roll(4.0), body_kind() == 3);
+// How much of the moon is lit, from 0 to 1. It is always a crescent.
+fn moon_phase() -> f32 {
+    // The angle between the sun and the viewer, seen from the moon: pi is new.
+    return 1.85 + 0.5 * body_roll(4.0);
 }
 
-// How much light it throws on the water.
+// How much light it throws on the water: a sliver gives little.
 fn body_lum() -> f32 {
-    let kind = body_kind();
-    let lit = 0.5 + 0.5 * cos(body_phase());
-    if (kind == 1) {
-        return lit * body_size() / 0.045;
-    }
-    if (kind == 2) {
-        return 0.25;
-    }
-    return select(0.0, 0.1, kind == 3);
+    let lit = 0.5 + 0.5 * cos(moon_phase());
+    return select(0.0, 0.25 + 1.4 * lit, has_moon());
 }
 
 fn moon_at() -> vec2f {
@@ -318,9 +304,11 @@ fn moon_at() -> vec2f {
     return vec2f(-0.95 + 1.9 * a, HORIZON + 0.02 + 0.70 * a);
 }
 
+// The moon as it is, from NASA's map of it: a sphere lit from one side, and the dark side
+// faintly lit by the earth. A young moon in the evening sky has its bright edge down towards
+// where the sun has set, so the horns point up and away.
 fn moon(w: vec2f, col: vec3f) -> vec3f {
-    let kind = body_kind();
-    if (kind == 0) {
+    if (!has_moon()) {
         return col;
     }
     let a = fract(u.time / 900.0 + 0.14);
@@ -332,63 +320,37 @@ fn moon(w: vec2f, col: vec3f) -> vec3f {
     let p = d / size;
     let disc = smoothstep(px, -px, r - size);
 
-    // A sphere lit from one side, with a soft edge between day and night.
     let z = sqrt(max(1.0 - dot(p, p), 0.0));
     let n = vec3f(p, z);
-    let theta = body_phase();
-    let heading = body_roll(5.0) * 6.2832;
+    // The sun lies below and to one side, behind the moon more than before it.
+    let theta = moon_phase();
+    let heading = -1.5708 + (body_roll(5.0) - 0.5) * 1.4;
     let sun = vec3f(sin(theta) * cos(heading), sin(theta) * sin(heading), cos(theta));
-    let lit = smoothstep(-0.08, 0.22, dot(n, sun));
-    let seed = body_roll(6.0) * 50.0;
+    let facing = dot(n, sun);
+    // Rock scatters light back towards the sun, so a full moon is flat and the terminator is
+    // short and soft.
+    let sunlit = smoothstep(0.0, 0.06, facing) * max(facing, 0.0) / (max(facing, 0.0) + z + 0.05);
 
-    var lit_col = col;
-    var ring_front = 0.0;
-    var ring_col = vec3f(0.0);
-    var ring_back = 0.0;
-    var face = vec3f(0.0);
-    if (kind == 1) {
-        // Grey seas and craters on pale dust.
-        let uv = p * 1.3 + seed;
-        let sea_ = smoothstep(0.45, 0.62, fbm(uv * 2.2));
-        let g = uv * 5.0;
-        let cell = floor(g);
-        let h = hash2(cell.x, cell.y);
-        let off = (vec2f(hash(h * 17.0), hash(h * 29.0)) - 0.5) * 0.3;
-        let crater = step(0.68, h) * smoothstep(0.34, 0.06, length(fract(g) - 0.5 - off)) * 0.16;
-        let albedo = 0.88 - 0.38 * sea_ - crater;
-        face = vec3f(0.90, 0.88, 0.80) * albedo * (0.75 + 0.25 * z) * lit;
-        face += vec3f(0.010, 0.014, 0.022) * (1.0 - lit);
-        lit_col += vec3f(0.10, 0.12, 0.16) * (exp(-r * 13.0) * 0.55 + exp(-r * 45.0) * 0.5) * shown * (size / 0.045) * lit;
-    } else if (kind == 2) {
-        // Bands of cloud, tilted, in cream and ochre or in pale blue.
-        let tilt = body_roll(7.0) * 3.1416;
-        let pr = turned(p.xy, tilt);
-        let band = 0.5 + 0.5 * sin(pr.y * 14.0 + 2.5 * noise2(vec2f(pr.x * 1.5, pr.y * 4.0) + seed));
-        let c1 = mix(vec3f(0.80, 0.67, 0.46), vec3f(0.55, 0.68, 0.78), step(0.5, body_roll(8.0)));
-        let c2 = c1 * vec3f(0.62, 0.55, 0.50);
-        face = mix(c2, c1, band) * (0.45 + 0.65 * pow(z, 0.5)) * lit;
-        face += vec3f(0.006, 0.008, 0.012) * (1.0 - lit);
-        lit_col += vec3f(0.10, 0.12, 0.16) * exp(-r * 40.0) * 0.25 * shown;
-        // Rings, a flat disc seen at a slant: the far half is hidden by the planet.
-        if (body_roll(9.0) > 0.45) {
-            let pr2 = turned(d, tilt);
-            let rho = length(vec2f(pr2.x, pr2.y / 0.30)) / size;
-            let ring = smoothstep(1.30, 1.36, rho) * smoothstep(2.00, 1.90, rho) * (0.55 + 0.45 * sin(rho * 38.0));
-            ring_col = mix(vec3f(0.62, 0.54, 0.42), c1, 0.3) * (0.45 + 0.4 * lit);
-            ring_front = select(0.0, ring, pr2.y < 0.0);
-            ring_back = select(ring, 0.0, pr2.y < 0.0);
-        }
-    } else {
-        // A small world of rust or sea, with a thin shining atmosphere.
-        let tint = mix(vec3f(0.70, 0.38, 0.25), vec3f(0.35, 0.50, 0.62), step(0.5, body_roll(10.0)));
-        let land = 0.55 + 0.45 * fbm(p * 3.0 + seed);
-        face = tint * land * (0.55 + 0.45 * z) * lit;
-        face += vec3f(0.35, 0.45, 0.70) * pow(1.0 - z, 4.0) * lit * 0.6;
-        face += vec3f(0.004, 0.006, 0.010) * (1.0 - lit);
-    }
-    lit_col = mix(lit_col, ring_col, ring_back * shown * 0.85);
-    lit_col = mix(lit_col, face, disc * shown);
-    return mix(lit_col, ring_col, ring_front * shown * 0.85);
+    // Where on the map: the moon is tipped a little, and rocks a few degrees, from night to night.
+    let tilt = (body_roll(6.0) - 0.5) * 1.2;
+    let m = vec3f(turned(n.xy, tilt), z);
+    let lon = atan2(m.x, m.z) + (body_roll(7.0) - 0.5) * 0.18;
+    let lat = asin(clamp(m.y, -1.0, 1.0)) + (body_roll(8.0) - 0.5) * 0.14;
+    let uv = vec2f(lon / 6.2832 + 0.5, 0.5 - lat / 3.1416);
+    // Seen from this far off, each pixel covers many of the map's, so a smaller copy is read.
+    let texels = 163.0 / max(size / px, 1.0);
+    let albedo = pow(textureSampleLevel(moon_map, moon_sampler, uv, log2(max(texels, 1.0))).r, 1.6);
+
+    let sunlight = vec3f(1.0, 0.97, 0.90) * 3.2 * sunlit;
+    // The unlit part is only faintly there, by earthshine, and lets the sky show through it, so
+    // that it is not a black ball.
+    let earthlight = vec3f(0.55, 0.68, 0.95) * 0.10 * (0.6 - 0.5 * cos(theta));
+    let face = col * 0.55 + albedo * (sunlight + earthlight);
+    // A bloom round the bright edge, as a camera or an eye sees it.
+    let lit = 0.5 + 0.5 * cos(theta);
+    let bloom = length(d - sun.xy * size * 0.6) / size;
+    let glow = vec3f(0.10, 0.12, 0.16) * (exp(-bloom * 1.6) * 0.5 + exp(-bloom * 0.5) * 0.08) * (0.4 + 1.5 * lit) * (size / 0.02) * shown;
+    return mix(col + glow, face, disc * shown);
 }
 
 // The slope of the swell at `p` on the water, along and across it. Rolling swell with a chop

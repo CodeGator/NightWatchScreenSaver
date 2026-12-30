@@ -9,6 +9,8 @@ use bytemuck::{Pod, Zeroable};
 pub const STEP: f32 = 1.0 / 60.0;
 /// How long the picture takes to fade once its time is up.
 const FADE_OUT: f32 = 20.0;
+/// A map of the moon, from NASA's Lunar Reconnaissance Orbiter, as 8 bit grey. See the README.
+static MOON: &[u8] = include_bytes!("../assets/moon.png");
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -50,6 +52,71 @@ pub fn brightness(seconds: f32, dark_after: Option<f32>) -> f32 {
     dark_after.map_or(1.0, |end| ((end - seconds) / FADE_OUT).clamp(0.0, 1.0))
 }
 
+/// The moon's map on the GPU, with every smaller size of it, so that the moon is not
+/// speckled when it is small in the sky.
+fn moon_map(gpu: &Gpu) -> wgpu::TextureView {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(MOON))
+        .read_info()
+        .expect("the moon map is a PNG");
+    let mut level = vec![0; reader.output_buffer_size().expect("the moon map is small")];
+    let frame = reader.next_frame(&mut level).expect("the moon map decodes");
+    assert!(
+        frame.color_type == png::ColorType::Grayscale && frame.bit_depth == png::BitDepth::Eight
+    );
+    let (width, height) = (frame.width, frame.height);
+    let levels = width.max(height).ilog2() + 1;
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("moon"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let (mut w, mut h) = (width as usize, height as usize);
+    for mip in 0..levels {
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: mip,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &level,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w as u32),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: w as u32,
+                height: h as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+        // The next size down is the average of each square of four.
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut next = vec![0u8; nw * nh];
+        for y in 0..nh {
+            for x in 0..nw {
+                let at = |dx: usize, dy: usize| {
+                    u32::from(level[((y * 2 + dy).min(h - 1)) * w + (x * 2 + dx).min(w - 1)])
+                };
+                next[y * nw + x] = ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8;
+            }
+        }
+        (level, w, h) = (next, nw, nh);
+    }
+    texture.create_view(&Default::default())
+}
+
 pub struct Scene {
     pipeline: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
@@ -84,19 +151,35 @@ impl Scene {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
+            ty,
             count: None,
+        };
+        let buffer_type = |ty| wgpu::BindingType::Buffer {
+            ty,
+            has_dynamic_offset: false,
+            min_binding_size: None,
         };
         // Spelled out, so that a shader which ignores `data` still matches.
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
             entries: &[
-                entry(0, wgpu::BufferBindingType::Uniform),
-                entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(0, buffer_type(wgpu::BufferBindingType::Uniform)),
+                entry(
+                    1,
+                    buffer_type(wgpu::BufferBindingType::Storage { read_only: true }),
+                ),
+                entry(
+                    2,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    3,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -136,6 +219,16 @@ impl Scene {
         let model = Model::new(options, aspect, seed);
         let uniforms = buffer(size_of::<Uniforms>(), wgpu::BufferUsages::UNIFORM);
         let data = buffer(size_of_val(model.data()), wgpu::BufferUsages::STORAGE);
+        let moon = moon_map(gpu);
+        // Round the moon the map wraps, and at its poles it stops.
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &layout,
@@ -147,6 +240,14 @@ impl Scene {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: data.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&moon),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
                 },
             ],
         });
